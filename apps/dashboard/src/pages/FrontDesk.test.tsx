@@ -5,34 +5,29 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from '../components/ui/Toast';
 import FrontDesk from './FrontDesk';
+import { BookingStatus, HousekeepingStatus, RoomStatus } from '../lib/enums';
 
-vi.mock('../context/PropertyContext', () => ({
-  useProperty: () => ({ propertyId: 'prop-1', currencyCode: 'BRL', property: {} }),
+vi.mock('../context/HotelContext', () => ({
+  useHotel: () => ({
+    hotel: { hotelId: 1, name: 'Test Hotel' },
+    formatMoney: (v: number) => `₹${v}`,
+  }),
 }));
 
-vi.mock('../lib/api', () => ({
-  api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+vi.mock('../services/hmsApi', () => ({
+  bookingsApi: {
+    getAll: vi.fn(),
+    checkAvailability: vi.fn(),
+    updateStatus: vi.fn(),
+  },
+  roomsApi: { getAll: vi.fn() },
+  roomTypesApi: { getAll: vi.fn() },
+  guestsApi: { getAll: vi.fn(), search: vi.fn() },
+  cleaningTasksApi: { create: vi.fn() },
+  paymentsApi: { create: vi.fn() },
 }));
 
-import { api } from '../lib/api';
-
-const mockRooms = [
-  { id: 'room-101', number: '101', roomNumber: '101', status: 'guest_ready', roomTypeId: 'rt-standard' },
-  { id: 'room-102', number: '102', roomNumber: '102', status: 'guest_ready', roomTypeId: 'rt-standard' },
-  { id: 'room-201', number: '201', roomNumber: '201', status: 'guest_ready', roomTypeId: 'rt-deluxe' },
-];
-
-const mockRoomTypes = [
-  { id: 'rt-standard', name: 'Standard Double', code: 'STD', maxOccupancy: 2 },
-  { id: 'rt-deluxe', name: 'Deluxe Suite', code: 'DLX', maxOccupancy: 4 },
-];
-
-const mockRatePlans = [
-  { id: 'rp-std-bar', roomTypeId: 'rt-standard', name: 'Standard BAR', code: 'SBAR', baseAmount: '150.00', isActive: true },
-  { id: 'rp-std-promo', roomTypeId: 'rt-standard', name: 'Standard Promo', code: 'SPRO', baseAmount: '120.00', isActive: true },
-  { id: 'rp-dlx-bar', roomTypeId: 'rt-deluxe', name: 'Deluxe BAR', code: 'DBAR', baseAmount: '300.00', isActive: true },
-  { id: 'rp-dlx-inactive', roomTypeId: 'rt-deluxe', name: 'Deluxe Inactive', code: 'DINA', baseAmount: '200.00', isActive: false },
-];
+import { bookingsApi, roomsApi, roomTypesApi } from '../services/hmsApi';
 
 function renderFrontDesk() {
   const queryClient = new QueryClient({
@@ -49,72 +44,71 @@ function renderFrontDesk() {
   );
 }
 
-describe('FrontDesk — Walk-in reverse filter', () => {
+describe('FrontDesk (.NET BookingsController integration)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    (api.get as any).mockImplementation((url: string) => {
-      if (url.includes('/reservations')) {
-        return Promise.resolve({ data: [] });
-      }
-      if (url.includes('/by-status')) {
-        return Promise.resolve({ data: mockRooms });
-      }
-      if (url.includes('/types')) {
-        return Promise.resolve({ data: mockRoomTypes });
-      }
-      if (url.includes('/rate-plans')) {
-        return Promise.resolve({ data: mockRatePlans });
-      }
-      return Promise.resolve({ data: [] });
-    });
+    (bookingsApi.getAll as any).mockResolvedValue([
+      {
+        bookingId: 1,
+        bookingNumber: 'BK-20261210-ABCD1234',
+        guestId: 1,
+        guestName: 'David Miller',
+        roomId: 1,
+        roomNumber: '101',
+        checkInDate: '2026-12-10T00:00:00Z',
+        checkOutDate: '2026-12-12T00:00:00Z',
+        numberOfGuests: 2,
+        totalAmount: 9000,
+        paidAmount: 0,
+        remainingAmount: 9000,
+        bookingStatus: BookingStatus.Confirmed,
+        createdAt: '2026-12-10T00:00:00Z',
+      },
+    ]);
+    (roomsApi.getAll as any).mockResolvedValue([
+      {
+        roomId: 1,
+        hotelId: 1,
+        roomTypeId: 1,
+        roomTypeName: 'Deluxe',
+        roomNumber: '101',
+        floor: 1,
+        price: 4500,
+        status: RoomStatus.Available,
+        housekeepingStatus: HousekeepingStatus.Clean,
+        isActive: true,
+      },
+    ]);
+    (roomTypesApi.getAll as any).mockResolvedValue([
+      { roomTypeId: 1, name: 'Deluxe', capacity: 2, numberOfBeds: 1, numberOfBedrooms: 1, basePrice: 4500, isActive: true },
+    ]);
+    (bookingsApi.checkAvailability as any).mockResolvedValue([
+      {
+        roomId: 2,
+        roomNumber: '202',
+        floor: 2,
+        roomTypeId: 1,
+        roomTypeName: 'Deluxe',
+        capacity: 2,
+        price: 4500,
+        roomStatus: RoomStatus.Available,
+      },
+    ]);
+    (bookingsApi.updateStatus as any).mockResolvedValue({});
   });
 
-  it('auto-selects room type and filters selectable tariffs when selecting room first', async () => {
+  it('checks live room availability and checks in a confirmed booking', async () => {
     const user = userEvent.setup();
     renderFrontDesk();
 
-    // Open Walk-In modal
-    const walkInBtn = await screen.findByRole('button', { name: /walk-in|hóspede sem reserva/i });
-    await user.click(walkInBtn);
+    expect(await screen.findByText('David Miller')).toBeInTheDocument();
 
-    // Wait for modal to render
-    expect(await screen.findByText(/room 1|quarto 1/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Check Availability' }));
+    expect(await screen.findByText('Room 202')).toBeInTheDocument();
 
-    const roomSelect = screen.getByRole('combobox', { name: /assign room|atribuir quarto/i });
-    const roomTypeSelect = screen.getByRole('combobox', { name: /room type|tipo de quarto/i });
-    const ratePlanSelect = screen.getByRole('combobox', { name: /rate plan|plano de tarifa/i });
-
-    // Initial state: room type is empty
-    expect(roomTypeSelect).toHaveValue('');
-
-    // Select Room 101 (Standard Double)
-    await user.selectOptions(roomSelect, 'room-101');
-
-    // Room type should automatically be selected to Standard Double
-    expect(roomTypeSelect).toHaveValue('rt-standard');
-
-    // Tariffs should be filtered: only Standard tariffs should be present, Deluxe filtered out
+    await user.click(screen.getByRole('button', { name: /Check In/i }));
     await waitFor(() => {
-      const options = Array.from(ratePlanSelect.querySelectorAll('option')).map((o) => o.value);
-      expect(options).toContain('rp-std-bar');
-      expect(options).toContain('rp-std-promo');
-      expect(options).not.toContain('rp-dlx-bar');
-      expect(options).not.toContain('rp-dlx-inactive');
-    });
-
-    // Now select Room 201 (Deluxe Suite)
-    await user.selectOptions(roomSelect, 'room-201');
-
-    // Room type should automatically switch to Deluxe Suite
-    expect(roomTypeSelect).toHaveValue('rt-deluxe');
-
-    // Tariffs should now be filtered to Deluxe active tariffs only
-    await waitFor(() => {
-      const options = Array.from(ratePlanSelect.querySelectorAll('option')).map((o) => o.value);
-      expect(options).toContain('rp-dlx-bar');
-      expect(options).not.toContain('rp-std-bar');
-      expect(options).not.toContain('rp-std-promo');
-      expect(options).not.toContain('rp-dlx-inactive');
+      expect(bookingsApi.updateStatus).toHaveBeenCalledWith(1, BookingStatus.CheckedIn);
     });
   });
 });

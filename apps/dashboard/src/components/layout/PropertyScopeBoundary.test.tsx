@@ -4,7 +4,6 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import PropertyScopeBoundary, { supportsPortfolio } from './PropertyScopeBoundary';
-import App from '../../App';
 import type { PropertySummary } from '../../lib/property-types';
 
 const mocks = vi.hoisted(() => ({ id: 'portfolio', loading: false, error: null as string | null, properties: [] as PropertySummary[], set: vi.fn(), mounted: vi.fn() }));
@@ -23,7 +22,7 @@ beforeEach(() => {
 
 describe('staff portfolio boundary', () => {
   it.each(['/integrations', '/rooms', '/reservations', '/groups', '/settings?tab=users', '/channels/connection-a', '/channels/rate-parity'])('does not mount property-scoped pages at %s', path => {
-    render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>);
+    view(path);
     expect(screen.getByRole('heading', { name: 'Choose a property' })).toBeInTheDocument();
   });
   it('requires an explicit property choice before mounting operational effects', async () => {

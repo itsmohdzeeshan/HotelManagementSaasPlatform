@@ -1,74 +1,57 @@
 import { lazy, Suspense } from 'react';
-import { Routes, Route } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router-dom';
 import AppLayout from './components/layout/AppLayout';
-import PropertyScopeBoundary from './components/layout/PropertyScopeBoundary';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { SkeletonPage } from './components/ui/Skeleton';
-import { useRealtimeInvalidation } from './hooks/useRealtimeInvalidation';
-import { isBookingRequestsUiEnabled } from './lib/bookingRequestsFeature';
+import { useAuth } from './context/AuthContext';
+import AuthPage from './pages/AuthPage';
 
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const FrontDesk = lazy(() => import('./pages/FrontDesk'));
-const Reservations = lazy(() => import('./pages/Reservations'));
+const Bookings = lazy(() => import('./pages/Bookings'));
 const Guests = lazy(() => import('./pages/Guests'));
 const Rooms = lazy(() => import('./pages/Rooms'));
+const RoomTypes = lazy(() => import('./pages/RoomTypes'));
 const Housekeeping = lazy(() => import('./pages/Housekeeping'));
-const Folios = lazy(() => import('./pages/Folios'));
-const RatePlans = lazy(() => import('./pages/RatePlans'));
-const Revenue = lazy(() => import('./pages/Revenue'));
-const NightAudit = lazy(() => import('./pages/NightAudit'));
+const Payments = lazy(() => import('./pages/Payments'));
 const Reports = lazy(() => import('./pages/Reports'));
-const Channels = lazy(() => import('./pages/Channels'));
-const Communications = lazy(() => import('./pages/Communications'));
-const Reviews = lazy(() => import('./pages/Reviews'));
+const Staff = lazy(() => import('./pages/Staff'));
 const Settings = lazy(() => import('./pages/Settings'));
-const Import = lazy(() => import('./pages/Import'));
-const Integrations = lazy(() => import('./pages/Integrations'));
-const Groups = lazy(() => import('./pages/Groups'));
-const Commercial = lazy(() => import('./pages/Commercial'));
-const Cashier = lazy(() => import('./pages/Cashier'));
-const HouseAccounts = lazy(() => import('./pages/HouseAccounts'));
-const Accounting = lazy(() => import('./pages/Accounting'));
-const TaxSettings = lazy(() => import('./pages/TaxSettings'));
-const BookingRequests = lazy(() => import('./pages/BookingRequests'));
 
 export default function App() {
-  useRealtimeInvalidation();
+  const { isAuthenticated } = useAuth();
+
+  if (!isAuthenticated) {
+    return (
+      <Routes>
+        <Route path="/register" element={<AuthPage initialMode="register" />} />
+        <Route path="/login" element={<AuthPage initialMode="login" />} />
+        <Route path="*" element={<AuthPage initialMode="login" />} />
+      </Routes>
+    );
+  }
 
   return (
     <AppLayout>
       <ErrorBoundary>
         <Suspense fallback={<SkeletonPage />}>
-          <PropertyScopeBoundary>
-            <Routes>
-              <Route path="/" element={<Dashboard />} />
-              <Route path="/front-desk" element={<FrontDesk />} />
-              {isBookingRequestsUiEnabled() && (
-                <Route path="/booking-requests/*" element={<BookingRequests />} />
-              )}
-              <Route path="/reservations/*" element={<Reservations />} />
-              <Route path="/guests/*" element={<Guests />} />
-              <Route path="/rooms/*" element={<Rooms />} />
-              <Route path="/housekeeping/*" element={<Housekeeping />} />
-              <Route path="/folios/*" element={<Folios />} />
-              <Route path="/groups/*" element={<Groups />} />
-              <Route path="/commercial/*" element={<Commercial />} />
-              <Route path="/cashier/*" element={<Cashier />} />
-              <Route path="/house-accounts/*" element={<HouseAccounts />} />
-              <Route path="/accounting/*" element={<Accounting />} />
-              <Route path="/tax/*" element={<TaxSettings />} />
-              <Route path="/rate-plans/*" element={<RatePlans />} />
-              <Route path="/revenue/*" element={<Revenue />} />
-              <Route path="/night-audit" element={<NightAudit />} />
-              <Route path="/reports/*" element={<Reports />} />
-              <Route path="/channels/*" element={<Channels />} />
-              <Route path="/integrations" element={<Integrations />} />
-              <Route path="/communications" element={<Communications />} />
-              <Route path="/reviews" element={<Reviews />} />
-              <Route path="/settings/*" element={<Settings />} />
-              <Route path="/import" element={<Import />} />
-            </Routes>
-          </PropertyScopeBoundary>
+          <Routes>
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/front-desk" element={<FrontDesk />} />
+            <Route path="/bookings/*" element={<Bookings />} />
+            <Route path="/reservations/*" element={<Navigate to="/bookings" replace />} />
+            <Route path="/guests/*" element={<Guests />} />
+            <Route path="/rooms/types" element={<Navigate to="/room-types" replace />} />
+            <Route path="/rooms/*" element={<Rooms />} />
+            <Route path="/room-types/*" element={<RoomTypes />} />
+            <Route path="/housekeeping/*" element={<Housekeeping />} />
+            <Route path="/payments/*" element={<Payments />} />
+            <Route path="/folios/*" element={<Navigate to="/payments" replace />} />
+            <Route path="/reports/*" element={<Reports />} />
+            <Route path="/staff/*" element={<Staff />} />
+            <Route path="/settings/*" element={<Settings />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
         </Suspense>
       </ErrorBoundary>
     </AppLayout>

@@ -5,83 +5,59 @@ import {
   CalendarDays,
   Users,
   DoorOpen,
+  BedDouble,
   Sparkles,
-  Receipt,
-  BadgeDollarSign,
-  TrendingUp,
-  Moon,
+  CreditCard,
   BarChart3,
-  Radio,
-  Plug,
-  Mail,
-  MessageSquare,
+  UserCog,
   Settings,
-  ShieldCheck,
-  Upload,
-  UsersRound,
-  Briefcase,
-  Banknote,
   Building2,
-  Calculator,
-  ReceiptText,
-  ClipboardList,
   X,
 } from 'lucide-react';
-import { useTranslation } from 'react-i18next';
-import { useAuth } from '../../context/AuthContext';
-import { useProperty } from '../../context/PropertyContext';
-import { isBookingRequestsUiEnabled } from '../../lib/bookingRequestsFeature';
+import { useHotel } from '../../context/HotelContext';
 
 type NavItem = {
   to: string;
   icon: typeof LayoutDashboard;
-  labelKey: string;
-  permission?: string;
-  roles?: string[];
+  label: string;
+  end?: boolean;
 };
 
 type NavSection = {
-  sectionKey?: string;
+  title: string;
   items: NavItem[];
 };
 
 const NAV_SECTIONS: NavSection[] = [
   {
+    title: 'Operations',
     items: [
-      { to: '/', icon: LayoutDashboard, labelKey: 'nav.dashboard', permission: 'dashboard.view' },
-      { to: '/front-desk', icon: ConciergeBell, labelKey: 'nav.frontDesk', permission: 'frontdesk.access' },
-      { to: '/booking-requests', icon: ClipboardList, labelKey: 'nav.bookingRequests', permission: 'reservations.read' },
-      { to: '/reservations', icon: CalendarDays, labelKey: 'nav.reservations', permission: 'reservations.read' },
-      { to: '/guests', icon: Users, labelKey: 'nav.guests', permission: 'guests.read' },
-      { to: '/rooms', icon: DoorOpen, labelKey: 'nav.rooms', permission: 'rooms.read' },
-      { to: '/housekeeping', icon: Sparkles, labelKey: 'nav.housekeeping', permission: 'housekeeping.read' },
-      { to: '/folios', icon: Receipt, labelKey: 'nav.foliosBilling', permission: 'folios.read' },
+      { to: '/', icon: LayoutDashboard, label: 'Dashboard', end: true },
+      { to: '/front-desk', icon: ConciergeBell, label: 'Front Desk' },
+      { to: '/bookings', icon: CalendarDays, label: 'Bookings' },
+      { to: '/guests', icon: Users, label: 'Guests' },
     ],
   },
   {
-    sectionKey: 'nav.backOffice',
+    title: 'Property & Rooms',
     items: [
-      { to: '/groups', icon: UsersRound, labelKey: 'nav.groups', permission: 'groups.read' },
-      { to: '/commercial', icon: Briefcase, labelKey: 'nav.commercial', permission: 'commercial.read' },
-      { to: '/cashier', icon: Banknote, labelKey: 'nav.cashier', permission: 'cashier.access' },
-      { to: '/house-accounts', icon: Building2, labelKey: 'nav.houseAccounts', permission: 'houseaccounts.read' },
-      { to: '/accounting', icon: Calculator, labelKey: 'nav.accounting', permission: 'accounting.view' },
-      { to: '/tax', icon: ReceiptText, labelKey: 'nav.tax', permission: 'tax.manage' },
+      { to: '/rooms', icon: DoorOpen, label: 'Rooms' },
+      { to: '/room-types', icon: BedDouble, label: 'Room Types' },
+      { to: '/housekeeping', icon: Sparkles, label: 'Housekeeping' },
     ],
   },
   {
+    title: 'Finance & Insights',
     items: [
-      { to: '/rate-plans', icon: BadgeDollarSign, labelKey: 'nav.ratePlans', permission: 'rateplans.read' },
-      { to: '/revenue', icon: TrendingUp, labelKey: 'nav.revenueManagement', permission: 'revenue.manage' },
-      { to: '/night-audit', icon: Moon, labelKey: 'nav.nightAudit', permission: 'nightaudit.run' },
-      { to: '/reports', icon: BarChart3, labelKey: 'nav.reports', permission: 'reports.view' },
-      { to: '/channels', icon: Radio, labelKey: 'nav.channels', permission: 'channels.manage' },
-      { to: '/integrations', icon: Plug, labelKey: 'nav.integrations', permission: 'settings.manage' },
-      { to: '/communications', icon: Mail, labelKey: 'nav.communications', permission: 'communications.manage' },
-      { to: '/reviews', icon: MessageSquare, labelKey: 'nav.reviews', permission: 'reviews.manage' },
-      { to: '/settings?tab=users', icon: ShieldCheck, labelKey: 'nav.usersRoles', permission: 'admin.users.manage' },
-      { to: '/import', icon: Upload, labelKey: 'nav.import', permission: 'settings.manage' },
-      { to: '/settings', icon: Settings, labelKey: 'nav.settings', permission: 'settings.manage' },
+      { to: '/payments', icon: CreditCard, label: 'Payments & Billing' },
+      { to: '/reports', icon: BarChart3, label: 'Reports' },
+    ],
+  },
+  {
+    title: 'Administration',
+    items: [
+      { to: '/staff', icon: UserCog, label: 'Staff & Team' },
+      { to: '/settings', icon: Settings, label: 'Hotel Settings' },
     ],
   },
 ];
@@ -91,38 +67,11 @@ interface SidebarProps {
   onClose: () => void;
 }
 
-function isItemVisible(
-  item: NavItem,
-  hasPermission: (key: string) => boolean,
-  hasRole: (...roles: string[]) => boolean,
-) {
-  if (item.to === '/booking-requests' && !isBookingRequestsUiEnabled()) return false;
-  if (item.permission) return hasPermission(item.permission);
-  if (item.roles) return hasRole(...item.roles);
-  return true;
-}
-
 export default function Sidebar({ mobileOpen, onClose }: SidebarProps) {
-  const { hasRole, hasPermission } = useAuth();
-  const { t } = useTranslation();
-  const { propertyId, isPortfolioMode, properties } = useProperty();
+  const { hotel } = useHotel();
 
-  const activeProperty = isPortfolioMode
-    ? null
-    : properties.find((p) => p.id === propertyId);
-
-  const brandName = isPortfolioMode
-    ? 'HAIP'
-    : (activeProperty?.staffDisplayName || activeProperty?.name || 'HAIP');
-  const brandLogo = !isPortfolioMode ? activeProperty?.staffLogoUrl : null;
-  const tagline = isPortfolioMode
-    ? t('header.allProperties', { defaultValue: 'All Properties' })
-    : t('nav.tagline');
-
-  const visibleSections = NAV_SECTIONS.map((section) => ({
-    ...section,
-    items: section.items.filter((item) => isItemVisible(item, hasPermission, hasRole)),
-  })).filter((section) => section.items.length > 0);
+  const brandName = hotel?.name || 'HAIP';
+  const tagline = hotel ? `${hotel.city}, ${hotel.country}` : 'Hotel AI Platform';
 
   return (
     <>
@@ -140,63 +89,60 @@ export default function Sidebar({ mobileOpen, onClose }: SidebarProps) {
           ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}
           lg:translate-x-0
         `}
-        style={
-          !isPortfolioMode && activeProperty?.staffPrimaryColor
-            ? { backgroundColor: activeProperty.staffPrimaryColor }
-            : undefined
-        }
       >
-        <div className="px-6 py-5 border-b border-white/10 flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-2">
           <div className="flex items-center gap-3 min-w-0">
-            {brandLogo ? (
-              <img src={brandLogo} alt="" className="h-8 w-8 rounded object-cover flex-shrink-0 bg-white/10" />
-            ) : null}
+            <div className="w-8 h-8 rounded-lg bg-telivity-teal/20 border border-telivity-teal/30 flex items-center justify-center flex-shrink-0">
+              <Building2 size={16} className="text-telivity-teal" />
+            </div>
             <div className="min-w-0">
-              <h1 className="text-xl font-semibold tracking-wide truncate">{brandName}</h1>
-              <p className="text-xs text-white/60 mt-0.5 truncate">{tagline}</p>
+              <h1 className="text-base font-semibold tracking-wide truncate">{brandName}</h1>
+              <p className="text-[11px] text-white/60 truncate">{tagline}</p>
             </div>
           </div>
           <button
             onClick={onClose}
             className="lg:hidden p-1 rounded hover:bg-white/10 flex-shrink-0"
-            aria-label={t('nav.closeMenu')}
+            aria-label="Close menu"
           >
             <X size={18} />
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto py-3" role="navigation" aria-label={t('nav.mainNavigation')}>
-          {visibleSections.map((section, sectionIdx) => (
-            <div key={section.sectionKey ?? `section-${sectionIdx}`}>
-              {section.sectionKey && (
-                <p className="px-6 pt-4 pb-1 text-[10px] font-semibold uppercase tracking-wider text-white/40">
-                  {t(section.sectionKey)}
-                </p>
-              )}
-              {section.items.map(({ to, icon: Icon, labelKey }) => (
+        <nav className="flex-1 overflow-y-auto py-3" role="navigation" aria-label="Main navigation">
+          {NAV_SECTIONS.map((section) => (
+            <div key={section.title} className="mb-2">
+              <p className="px-5 pt-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-white/40">
+                {section.title}
+              </p>
+              {section.items.map(({ to, icon: Icon, label, end }) => (
                 <NavLink
                   key={to}
-                  to={propertyId ? `${to}${to.includes('?') ? '&' : '?'}propertyId=${encodeURIComponent(propertyId)}` : to}
-                  end={to === '/'}
+                  to={to}
+                  end={end}
                   onClick={onClose}
                   className={({ isActive }) =>
-                    `flex items-center gap-3 px-6 py-2.5 text-sm font-medium transition-colors ${
+                    `flex items-center gap-3 px-5 py-2.5 text-sm font-medium transition-colors ${
                       isActive
-                        ? 'bg-telivity-teal/15 text-telivity-teal border-r-3 border-telivity-teal'
-                        : 'text-white/70 hover:text-white hover:bg-white/5'
+                        ? 'bg-telivity-teal/15 text-telivity-teal border-r-2 border-telivity-teal'
+                        : 'text-white/75 hover:text-white hover:bg-white/5'
                     }`
                   }
                 >
-                  <Icon size={18} aria-hidden="true" />
-                  {t(labelKey)}
+                  <Icon size={17} aria-hidden="true" />
+                  <span>{label}</span>
                 </NavLink>
               ))}
             </div>
           ))}
         </nav>
 
-        <div className="px-6 py-4 border-t border-white/10 text-xs text-telivity-mid-grey">
-          v0.1.0
+        <div className="px-5 py-3.5 border-t border-white/10 flex items-center justify-between text-[11px] text-white/50">
+          <span>HAIP PMS v1.0</span>
+          <span className="inline-flex items-center gap-1 text-telivity-teal">
+            <span className="w-1.5 h-1.5 rounded-full bg-telivity-teal animate-pulse" />
+            .NET API
+          </span>
         </div>
       </aside>
     </>

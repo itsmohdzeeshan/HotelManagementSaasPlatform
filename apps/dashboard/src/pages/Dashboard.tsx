@@ -1,420 +1,482 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   Percent,
-  DollarSign,
-  TrendingUp,
-  BedDouble,
-  LogIn,
-  LogOut,
+  Wallet,
+  Clock,
+  Sparkles,
+  Plus,
   Users,
+  CreditCard,
   DoorOpen,
-  Brain,
-  Building2,
+  CalendarDays,
+  ArrowRight,
+  BedDouble,
 } from 'lucide-react';
-import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts';
+import {
+  PieChart,
+  Pie,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+} from 'recharts';
 import { format } from 'date-fns';
-import { api } from '../lib/api';
-import { formatOccupancyPercent } from '../lib/api-helpers';
-import { getDateLocale } from '../lib/date-locale';
-import { useProperty } from '../context/PropertyContext';
-import { getSocket } from '../lib/socket';
+import { dashboardApi } from '../services/hmsApi';
+import { useHotel } from '../context/HotelContext';
 import KpiCard from '../components/ui/KpiCard';
-import { formatMoney } from '../lib/money';
-import { useTranslation } from 'react-i18next';
-
-const ROOM_STATUS_COLORS: Record<string, string> = {
-  occupied: '#06bdb4',
-  vacant_clean: '#00a692',
-  vacant_dirty: '#f2641b',
-  out_of_order: '#eec517',
-  out_of_service: '#bbbbc4',
-  clean: '#00a692',
-  inspected: '#016491',
-  guest_ready: '#2cd1b9',
-};
-
-interface ActivityEvent {
-  id: string;
-  event: string;
-  timestamp: string;
-  data?: Record<string, unknown>;
-}
+import { BookingStatusBadge } from '../components/ui/HmsBadges';
+import CreateBookingModal from '../components/hms/CreateBookingModal';
+import GuestFormModal from '../components/hms/GuestFormModal';
+import RecordPaymentModal from '../components/hms/RecordPaymentModal';
+import {
+  BOOKING_STATUS_META,
+  BookingStatus,
+  PAYMENT_METHOD_META,
+  ROOM_STATUS_META,
+  RoomStatus,
+  normalizePaymentMethod,
+} from '../lib/enums';
+import type { RecentBookingDto } from '../types/hms';
 
 export default function Dashboard() {
-  const { t, i18n } = useTranslation();
-  const { propertyId, setPropertyId, isPortfolioMode, properties, currencyCode } = useProperty();
+  const { hotel, formatMoney } = useHotel();
   const navigate = useNavigate();
-  const now = new Date();
-  const dateLocale = getDateLocale(i18n.resolvedLanguage);
-  const today = format(now, 'yyyy-MM-dd');
-  const formattedToday = format(now, 'PPPP', { locale: dateLocale });
 
-  const activeProperty = isPortfolioMode
-    ? null
-    : properties.find((p) => p.id === propertyId);
-  const thr = activeProperty?.settings?.kpiThresholds ?? {};
+  const [newBookingOpen, setNewBookingOpen] = useState(false);
+  const [newGuestOpen, setNewGuestOpen] = useState(false);
+  const [paymentModalBooking, setPaymentModalBooking] = useState<RecentBookingDto | null>(null);
+  const [genericPaymentOpen, setGenericPaymentOpen] = useState(false);
 
-  const { data: portfolioFinancial } = useQuery({
-    queryKey: ['reports', 'portfolio', 'financial-summary', today],
-    queryFn: () => api.get('/v1/reports/portfolio/financial-summary', { params: { date: today } }).then((r) => r.data),
-    enabled: isPortfolioMode,
-  });
-
-  const { data: portfolioOccupancy } = useQuery({
-    queryKey: ['reports', 'portfolio', 'occupancy', today],
-    queryFn: () => api.get('/v1/reports/portfolio/occupancy', { params: { date: today } }).then((r) => r.data),
-    enabled: isPortfolioMode,
-  });
-
-  const { data: financial } = useQuery({
-    queryKey: ['reports', 'financial-summary', propertyId, today],
-    queryFn: () => api.get('/v1/reports/financial-summary', { params: { propertyId, date: today } }).then((r) => r.data),
-    enabled: !!propertyId && !isPortfolioMode,
+  const { data: overview, isLoading } = useQuery({
+    queryKey: ['dashboard', 'overview'],
+    queryFn: () => dashboardApi.getOverview(),
+    enabled: !!hotel,
   });
 
   const { data: occupancy } = useQuery({
-    queryKey: ['reports', 'occupancy', propertyId, today],
-    queryFn: () => api.get('/v1/reports/occupancy', { params: { propertyId, date: today } }).then((r) => r.data),
-    enabled: !!propertyId && !isPortfolioMode,
+    queryKey: ['dashboard', 'occupancy-report'],
+    queryFn: () => dashboardApi.getOccupancyReport(),
+    enabled: !!hotel,
   });
 
-  const { data: roomSummary } = useQuery({
-    queryKey: ['rooms', 'status-summary', propertyId],
-    queryFn: () => api.get('/v1/rooms/status-summary', { params: { propertyId } }).then((r) => r.data),
-    enabled: !!propertyId && !isPortfolioMode,
+  const { data: revenue } = useQuery({
+    queryKey: ['dashboard', 'revenue-report'],
+    queryFn: () => dashboardApi.getRevenueReport(),
+    enabled: !!hotel,
   });
 
-  const { data: arrivals } = useQuery({
-    queryKey: ['reservations', 'arrivals', propertyId, today],
-    queryFn: () => api.get('/v1/reservations', { params: { propertyId, status: 'confirmed', arrivalDateFrom: today, arrivalDateTo: today } }).then((r) => r.data),
-    enabled: !!propertyId && !isPortfolioMode,
+  const { data: recentBookings = [] } = useQuery({
+    queryKey: ['dashboard', 'recent-bookings'],
+    queryFn: () => dashboardApi.getRecentBookings(8),
+    enabled: !!hotel,
   });
 
-  const { data: departures } = useQuery({
-    queryKey: ['reservations', 'departures', propertyId, today],
-    queryFn: () => api.get('/v1/reservations', { params: { propertyId, status: 'checked_in', departureDateFrom: today, departureDateTo: today } }).then((r) => r.data),
-    enabled: !!propertyId && !isPortfolioMode,
+  const roomChartData = overview
+    ? [
+        {
+          name: ROOM_STATUS_META[RoomStatus.Available].label,
+          value: overview.availableRooms,
+          color: ROOM_STATUS_META[RoomStatus.Available].chartColor,
+        },
+        {
+          name: ROOM_STATUS_META[RoomStatus.Occupied].label,
+          value: overview.occupiedRooms,
+          color: ROOM_STATUS_META[RoomStatus.Occupied].chartColor,
+        },
+        {
+          name: ROOM_STATUS_META[RoomStatus.Reserved].label,
+          value: overview.reservedRooms,
+          color: ROOM_STATUS_META[RoomStatus.Reserved].chartColor,
+        },
+        {
+          name: ROOM_STATUS_META[RoomStatus.Maintenance].label,
+          value: overview.maintenanceRooms,
+          color: ROOM_STATUS_META[RoomStatus.Maintenance].chartColor,
+        },
+        {
+          name: ROOM_STATUS_META[RoomStatus.OutOfService].label,
+          value: overview.outOfServiceRooms,
+          color: ROOM_STATUS_META[RoomStatus.OutOfService].chartColor,
+        },
+      ].filter((d) => d.value > 0)
+    : [];
+
+  const bookingPipelineData = overview
+    ? [
+        {
+          name: BOOKING_STATUS_META[BookingStatus.Pending].label,
+          count: overview.pendingBookings,
+        },
+        {
+          name: BOOKING_STATUS_META[BookingStatus.Confirmed].label,
+          count: overview.confirmedBookings,
+        },
+        {
+          name: BOOKING_STATUS_META[BookingStatus.CheckedIn].label,
+          count: overview.checkedInBookings,
+        },
+        {
+          name: BOOKING_STATUS_META[BookingStatus.CheckedOut].label,
+          count: overview.checkedOutBookings,
+        },
+        {
+          name: BOOKING_STATUS_META[BookingStatus.Cancelled].label,
+          count: overview.cancelledBookings,
+        },
+        {
+          name: BOOKING_STATUS_META[BookingStatus.NoShow].label,
+          count: overview.noShowBookings,
+        },
+      ]
+    : [];
+
+  const paymentMethodData = (revenue?.methodBreakdown ?? []).map((m) => {
+    const meta = PAYMENT_METHOD_META[normalizePaymentMethod(m.paymentMethod)];
+    return {
+      name: meta.label,
+      amount: m.totalAmount,
+      count: m.paymentCount,
+      color: meta.chartColor,
+    };
   });
 
-  const { data: inHouse } = useQuery({
-    queryKey: ['reservations', 'in-house', propertyId],
-    queryFn: () => api.get('/v1/reservations', { params: { propertyId, status: 'checked_in' } }).then((r) => r.data),
-    enabled: !!propertyId && !isPortfolioMode,
-  });
+  const activeCleaningCount = overview
+    ? overview.pendingCleaningTasks +
+      overview.assignedCleaningTasks +
+      overview.inProgressCleaningTasks
+    : 0;
 
-  const { data: agentStatuses } = useQuery({
-    queryKey: ['agents', propertyId],
-    queryFn: () => api.get(`/v1/agents/${propertyId}`).then((r) => r.data?.data ?? r.data ?? []),
-    enabled: !!propertyId && !isPortfolioMode,
-  });
+  return (
+    <div className="space-y-6">
+      {/* Top Header + Quick Actions */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="p-2.5 rounded-xl bg-telivity-teal/10 text-telivity-teal">
+            <LayoutDashboard size={22} />
+          </div>
+          <div>
+            <h1 className="text-2xl font-semibold text-telivity-navy">Executive Dashboard</h1>
+            <p className="text-xs text-telivity-mid-grey">
+              {hotel?.name} · {format(new Date(), 'EEEE, MMMM d, yyyy')}
+            </p>
+          </div>
+        </div>
 
-  const [activities, setActivities] = useState<ActivityEvent[]>([]);
-
-  const handleEvent = useCallback((payload: ActivityEvent) => {
-    setActivities((prev) => [payload, ...prev].slice(0, 10));
-  }, []);
-
-  useEffect(() => {
-    if (isPortfolioMode) return;
-    const socket = getSocket();
-    socket.on('pmsEvent', handleEvent);
-    return () => { socket.off('pmsEvent', handleEvent); };
-  }, [handleEvent, isPortfolioMode]);
-
-  if (!propertyId) {
-    return (
-      <div className="flex items-center justify-center h-64 text-telivity-mid-grey">
-        {t('dashboard.selectProperty')}
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => setNewBookingOpen(true)}
+            className="inline-flex items-center gap-1.5 bg-telivity-teal text-white rounded-xl px-4 py-2 text-xs font-semibold hover:bg-telivity-light-teal transition-colors shadow-sm"
+          >
+            <Plus size={14} /> New Booking
+          </button>
+          <button
+            onClick={() => setNewGuestOpen(true)}
+            className="inline-flex items-center gap-1.5 bg-white border border-gray-200 text-telivity-navy rounded-xl px-3.5 py-2 text-xs font-semibold hover:border-telivity-teal transition-colors"
+          >
+            <Users size={14} className="text-telivity-teal" /> Add Guest
+          </button>
+          <button
+            onClick={() => setGenericPaymentOpen(true)}
+            className="inline-flex items-center gap-1.5 bg-white border border-gray-200 text-telivity-navy rounded-xl px-3.5 py-2 text-xs font-semibold hover:border-telivity-teal transition-colors"
+          >
+            <CreditCard size={14} className="text-telivity-dark-teal" /> Record Payment
+          </button>
+          <button
+            onClick={() => navigate('/front-desk')}
+            className="inline-flex items-center gap-1.5 bg-telivity-navy text-white rounded-xl px-3.5 py-2 text-xs font-semibold hover:bg-telivity-slate transition-colors"
+          >
+            Front Desk <ArrowRight size={13} />
+          </button>
+        </div>
       </div>
-    );
-  }
 
-  // Portfolio mode dashboard
-  if (isPortfolioMode) {
-    const fin = portfolioFinancial?.data ?? portfolioFinancial ?? {};
-    const occ = portfolioOccupancy?.data ?? portfolioOccupancy ?? {};
-    const kpis = fin.kpis ?? {};
-    const byProperty = fin.byProperty ?? [];
-    const propertyNameMap = new Map(properties.map((p) => [p.id, p.name]));
+      {/* Primary KPIs */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <KpiCard
+          title="Live Occupancy"
+          value={
+            occupancy ? `${occupancy.occupancyPercentage.toFixed(1)}%` : isLoading ? '…' : '0.0%'
+          }
+          subtitle={`${overview?.occupiedRooms ?? 0} occupied of ${overview?.totalRooms ?? 0} total rooms`}
+          icon={Percent}
+          numericValue={occupancy?.occupancyPercentage}
+          threshold={{ warnBelow: 30, goodAbove: 65 }}
+        />
+        <KpiCard
+          title="Revenue Collected"
+          value={overview ? formatMoney(overview.totalRevenueCollected) : '—'}
+          subtitle={`${revenue?.totalPayments ?? 0} payments recorded`}
+          icon={Wallet}
+        />
+        <KpiCard
+          title="Outstanding Balances"
+          value={overview ? formatMoney(overview.outstandingAmount) : '—'}
+          subtitle={`${overview?.totalGuests ?? 0} active guest profiles`}
+          icon={Clock}
+          numericValue={overview && overview.outstandingAmount > 0 ? 10 : 100}
+          threshold={{ warnBelow: 50 }}
+        />
+        <KpiCard
+          title="Active Housekeeping"
+          value={activeCleaningCount}
+          subtitle={`${overview?.completedCleaningTasks ?? 0} completed · ${overview?.inspectedCleaningTasks ?? 0} inspected`}
+          icon={Sparkles}
+        />
+      </div>
 
-    const chartData = byProperty.map((row: { propertyId: string; totalRevenue: number }) => ({
-      name: propertyNameMap.get(row.propertyId) ?? row.propertyId.slice(0, 8),
-      revenue: row.totalRevenue,
-    }));
-
-    return (
-      <div>
-        <div className="flex items-center gap-3 mb-6">
-          <Building2 size={24} className="text-telivity-teal" />
-          <h1 className="text-2xl font-semibold text-telivity-navy">{t('dashboard.portfolio.title')}</h1>
-          <span className="text-sm text-telivity-mid-grey ml-auto">
-            {t('dashboard.portfolio.propertyCount', { count: fin.propertyCount ?? properties.length })} · {formattedToday}
-          </span>
+      {/* Charts Row */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        {/* Room Status Breakdown */}
+        <div className="bg-white rounded-xl shadow-sm p-5">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-sm font-semibold text-telivity-navy flex items-center gap-2">
+              <DoorOpen size={16} className="text-telivity-teal" /> Room Inventory Status
+            </h2>
+            <button
+              onClick={() => navigate('/rooms')}
+              className="text-xs text-telivity-teal hover:underline font-medium"
+            >
+              Room Rack →
+            </button>
+          </div>
+          {roomChartData.length === 0 ? (
+            <div className="h-52 flex flex-col items-center justify-center text-center text-xs text-telivity-mid-grey">
+              <BedDouble size={28} className="mb-2 opacity-40" />
+              <p>No rooms configured yet.</p>
+              <button
+                onClick={() => navigate('/room-types')}
+                className="mt-2 text-telivity-teal font-semibold hover:underline"
+              >
+                Create Room Types & Rooms
+              </button>
+            </div>
+          ) : (
+            <div className="h-52">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={roomChartData}
+                    dataKey="value"
+                    nameKey="name"
+                    innerRadius={48}
+                    outerRadius={76}
+                    paddingAngle={3}
+                  >
+                    {roomChartData.map((entry) => (
+                      <Cell key={entry.name} fill={entry.color} />
+                    ))}
+                  </Pie>
+                  <Tooltip />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-1.5 mt-2">
+            {roomChartData.map((d) => (
+              <div key={d.name} className="flex items-center justify-between text-xs px-2 py-1 rounded bg-telivity-light-grey/50">
+                <span className="flex items-center gap-1.5 text-telivity-slate truncate">
+                  <span
+                    className="w-2 h-2 rounded-full flex-shrink-0"
+                    style={{ backgroundColor: d.color }}
+                  />
+                  {d.name}
+                </span>
+                <span className="font-semibold text-telivity-navy">{d.value}</span>
+              </div>
+            ))}
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-          <KpiCard
-            title={t('dashboard.portfolio.occupancy')}
-            value={formatOccupancyPercent(kpis.occupancyRate)}
-            subtitle={t('dashboard.occupiedOfRooms', { occupied: occ.occupiedRooms ?? 0, total: occ.availableRooms ?? 0 })}
-            icon={Percent}
-          />
-          <KpiCard
-            title={t('dashboard.portfolio.adr')}
-            value={kpis.adr != null ? formatMoney(kpis.adr, currencyCode) : '—'}
-            subtitle={t('dashboard.portfolio.weightedAverage')}
-            icon={DollarSign}
-          />
-          <KpiCard
-            title={t('dashboard.portfolio.revpar')}
-            value={kpis.revpar != null ? formatMoney(kpis.revpar, currencyCode) : '—'}
-            subtitle={t('dashboard.portfolio.acrossAllProperties')}
-            icon={TrendingUp}
-          />
-          <KpiCard
-            title={t('dashboard.portfolio.totalRevenueToday')}
-            value={kpis.totalRevenue != null ? formatMoney(kpis.totalRevenue, currencyCode) : '—'}
-            subtitle={t('dashboard.portfolio.arrivalsAndDepartures', { arrivals: occ.arrivals ?? 0, departures: occ.departures ?? 0 })}
-            icon={BedDouble}
-          />
-        </div>
-
-        {chartData.length > 0 && (
-          <div className="bg-white rounded-xl shadow-sm p-5 mb-6">
-            <h2 className="text-sm font-semibold text-telivity-navy mb-4">{t('dashboard.portfolio.revenueByProperty')}</h2>
-            <ResponsiveContainer width="100%" height={240}>
-              <BarChart data={chartData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                <YAxis tick={{ fontSize: 11 }} />
-                <Tooltip formatter={(v: number) => [formatMoney(v, currencyCode), t('dashboard.portfolio.revenue')]} />
-                <Bar dataKey="revenue" fill="#06bdb4" radius={[4, 4, 0, 0]} />
+        {/* Booking Pipeline */}
+        <div className="bg-white rounded-xl shadow-sm p-5">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-sm font-semibold text-telivity-navy flex items-center gap-2">
+              <CalendarDays size={16} className="text-telivity-teal" /> Booking Pipeline
+            </h2>
+            <button
+              onClick={() => navigate('/bookings')}
+              className="text-xs text-telivity-teal hover:underline font-medium"
+            >
+              All ({overview?.totalBookings ?? 0}) →
+            </button>
+          </div>
+          <div className="h-60">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={bookingPipelineData} margin={{ top: 5, right: 10, left: -20, bottom: 5 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f6" />
+                <XAxis dataKey="name" tick={{ fontSize: 10 }} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                <Tooltip />
+                <Bar dataKey="count" fill="#06bdb4" radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
-        )}
-
-        <div className="bg-white rounded-xl shadow-sm p-5">
-          <h2 className="text-sm font-semibold text-telivity-navy mb-4">{t('dashboard.portfolio.propertyBreakdown')}</h2>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-telivity-mid-grey border-b border-gray-100">
-                  <th className="pb-2 font-medium">{t('dashboard.portfolio.property')}</th>
-                  <th className="pb-2 font-medium">{t('dashboard.occupancy')}</th>
-                  <th className="pb-2 font-medium">{t('dashboard.adr')}</th>
-                  <th className="pb-2 font-medium">{t('dashboard.revpar')}</th>
-                  <th className="pb-2 font-medium">{t('dashboard.portfolio.revenue')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {byProperty.map((row: { propertyId: string; occupancyRate: number; adr: number; revpar: number; totalRevenue: number }) => (
-                  <tr key={row.propertyId} className="border-b border-gray-50 last:border-0">
-                    <td className="py-2.5 font-medium text-telivity-navy">
-                      <button
-                        className="hover:text-telivity-teal"
-                        onClick={() => setPropertyId(row.propertyId)}
-                      >
-                        {propertyNameMap.get(row.propertyId) ?? row.propertyId}
-                      </button>
-                    </td>
-                    <td className="py-2.5">{formatOccupancyPercent(row.occupancyRate)}</td>
-                    <td className="py-2.5">{formatMoney(row.adr, currencyCode)}</td>
-                    <td className="py-2.5">{formatMoney(row.revpar, currencyCode)}</td>
-                    <td className="py-2.5">{formatMoney(row.totalRevenue, currencyCode)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const occ = occupancy?.data ?? occupancy ?? {};
-  const fin = financial?.data ?? financial ?? {};
-  const kpis = fin.kpis ?? {};
-  const arrList = arrivals?.data ?? arrivals ?? [];
-  const depList = departures?.data ?? departures ?? [];
-  const ihList = inHouse?.data ?? inHouse ?? [];
-
-  const roomData = roomSummary?.data ?? roomSummary ?? [];
-  const chartData = Array.isArray(roomData)
-    ? roomData.map((r: { status: string; count: number }) => ({
-        name: t(`dashboard.roomStatuses.${r.status}`, { defaultValue: r.status.replace(/_/g, ' ') }),
-        status: r.status,
-        value: Number(r.count),
-        color: ROOM_STATUS_COLORS[r.status] ?? '#bbbbc4',
-      }))
-    : [];
-
-  const totalRooms = chartData.reduce((sum: number, d: { value: number }) => sum + d.value, 0);
-  const occupiedCount = chartData.find((d: { status: string }) => d.status === 'occupied')?.value ?? 0;
-
-  return (
-    <div>
-      <div className="flex items-center gap-3 mb-6">
-        <LayoutDashboard size={24} className="text-telivity-teal" />
-        <h1 className="text-2xl font-semibold text-telivity-navy">{t('nav.dashboard')}</h1>
-        <span className="text-sm text-telivity-mid-grey ml-auto">{formattedToday}</span>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <KpiCard
-          title={t('dashboard.occupancy')}
-          value={formatOccupancyPercent(occ.occupancyRate)}
-          subtitle={t('dashboard.occupiedOfRooms', {
-            occupied: occ.occupiedRooms ?? occupiedCount,
-            total: occ.availableRooms ?? totalRooms,
-          })}
-          icon={Percent}
-          numericValue={occ.occupancyRate != null ? Number(occ.occupancyRate) : undefined}
-          threshold={thr.occupancyRate}
-        />
-        <KpiCard
-          title={t('dashboard.adr')}
-          value={kpis.adr != null ? formatMoney(kpis.adr, currencyCode) : '—'}
-          subtitle={t('dashboard.averageDailyRate')}
-          icon={DollarSign}
-          numericValue={kpis.adr != null ? Number(kpis.adr) : undefined}
-          threshold={thr.adr}
-        />
-        <KpiCard
-          title={t('dashboard.revpar')}
-          value={kpis.revpar != null ? formatMoney(kpis.revpar, currencyCode) : '—'}
-          subtitle={t('dashboard.revenuePerAvailableRoom')}
-          icon={TrendingUp}
-          numericValue={kpis.revpar != null ? Number(kpis.revpar) : undefined}
-          threshold={thr.revpar}
-        />
-        <KpiCard
-          title={t('dashboard.revenueToday')}
-          value={kpis.totalRevenue != null ? formatMoney(kpis.totalRevenue, currencyCode) : '—'}
-          subtitle={t('dashboard.revenueBreakdown')}
-          icon={BedDouble}
-          numericValue={kpis.totalRevenue != null ? Number(kpis.totalRevenue) : undefined}
-          threshold={thr.totalRevenue}
-        />
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6">
-        <div className="bg-white rounded-xl shadow-sm p-5">
-          <h2 className="text-sm font-semibold text-telivity-navy mb-4">Today's Activity</h2>
-          <div className="space-y-3">
-            <div className="flex items-center gap-3">
-              <div className="p-2 bg-telivity-teal/10 rounded-lg">
-                <LogIn size={16} className="text-telivity-teal" />
-              </div>
-              <div>
-                <p className="text-sm font-medium text-telivity-navy">{Array.isArray(arrList) ? arrList.length : 0}</p>
-                <p className="text-xs text-telivity-mid-grey">{t('dashboard.arrivals')}</p>
-              </div>
-            </div>
-            <div className="flex items-center gap-3">
-              <div className="p-2 bg-telivity-deep-blue/10 rounded-lg">
-                <Users size={16} className="text-telivity-deep-blue" />
-              </div>
-              <div>
-                <p className="text-sm font-medium text-telivity-navy">{Array.isArray(ihList) ? ihList.length : 0}</p>
-                <p className="text-xs text-telivity-mid-grey">{t('dashboard.inHouse')}</p>
-              </div>
-            </div>
-            <div className="flex items-center gap-3">
-              <div className="p-2 bg-telivity-orange/10 rounded-lg">
-                <LogOut size={16} className="text-telivity-orange" />
-              </div>
-              <div>
-                <p className="text-sm font-medium text-telivity-navy">{Array.isArray(depList) ? depList.length : 0}</p>
-                <p className="text-xs text-telivity-mid-grey">{t('dashboard.departures')}</p>
-              </div>
-            </div>
-            <div className="flex items-center gap-3">
-              <div className="p-2 bg-telivity-dark-teal/10 rounded-lg">
-                <DoorOpen size={16} className="text-telivity-dark-teal" />
-              </div>
-              <div>
-                <p className="text-sm font-medium text-telivity-navy">{totalRooms - occupiedCount}</p>
-                <p className="text-xs text-telivity-mid-grey">{t('dashboard.availableRooms')}</p>
-              </div>
-            </div>
-          </div>
         </div>
 
-        <div className="bg-white rounded-xl shadow-sm p-5 lg:col-span-2">
-          <h2 className="text-sm font-semibold text-telivity-navy mb-4">{t('dashboard.roomStatus')}</h2>
-          {chartData.length > 0 ? (
-            <ResponsiveContainer width="100%" height={240}>
-              <PieChart>
-                <Pie
-                  data={chartData}
-                  cx="50%"
-                  cy="50%"
-                  innerRadius={60}
-                  outerRadius={95}
-                  dataKey="value"
-                  nameKey="name"
-                  paddingAngle={2}
-                >
-                  {chartData.map((entry: { name: string; color: string }, i: number) => (
-                    <Cell key={i} fill={entry.color} />
-                  ))}
-                </Pie>
-                <Tooltip />
-                <Legend />
-              </PieChart>
-            </ResponsiveContainer>
+        {/* Payment Method Mix */}
+        <div className="bg-white rounded-xl shadow-sm p-5">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-sm font-semibold text-telivity-navy flex items-center gap-2">
+              <CreditCard size={16} className="text-telivity-teal" /> Revenue by Method
+            </h2>
+            <button
+              onClick={() => navigate('/payments')}
+              className="text-xs text-telivity-teal hover:underline font-medium"
+            >
+              Ledger →
+            </button>
+          </div>
+          {paymentMethodData.length === 0 ? (
+            <div className="h-60 flex flex-col items-center justify-center text-xs text-telivity-mid-grey text-center">
+              <Wallet size={28} className="mb-2 opacity-40" />
+              No payments collected yet.
+            </div>
           ) : (
-            <div className="flex items-center justify-center h-60 text-telivity-mid-grey text-sm">
-              No room data available
+            <div className="space-y-3">
+              {paymentMethodData.map((item) => {
+                const total = revenue?.totalCollected || 1;
+                const pct = Math.round((item.amount / total) * 100);
+                return (
+                  <div key={item.name} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-telivity-navy">
+                        {item.name}{' '}
+                        <span className="font-normal text-telivity-mid-grey">({item.count})</span>
+                      </span>
+                      <span className="font-semibold text-telivity-slate">
+                        {formatMoney(item.amount)} · {pct}%
+                      </span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-telivity-light-grey overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{ width: `${pct}%`, backgroundColor: item.color }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
       </div>
 
-      {Array.isArray(agentStatuses) && agentStatuses.length > 0 && (
-        <div
-          className="bg-white rounded-xl shadow-sm p-5 mb-6 cursor-pointer hover:ring-2 hover:ring-telivity-teal/30 transition-all"
-          onClick={() => navigate('/revenue')}
-        >
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-telivity-teal/10 rounded-lg">
-              <Brain size={20} className="text-telivity-teal" />
-            </div>
-            <div className="flex-1">
-              <h2 className="text-sm font-semibold text-telivity-navy">{t('dashboard.revenueIntelligence')}</h2>
-              <p className="text-xs text-telivity-mid-grey mt-0.5">
-                {t('dashboard.activeAgents', { count: agentStatuses.filter((a: { isEnabled: boolean }) => a.isEnabled).length })}
-                {' | '}
-                {t('dashboard.pendingDecisions', { count: agentStatuses.reduce((s: number, a: { pendingDecisions?: number }) => s + (a.pendingDecisions ?? 0), 0) })}
-              </p>
-            </div>
-            <span className="text-xs text-telivity-teal font-medium">{t('dashboard.viewRevenueManagement')} &rarr;</span>
-          </div>
+      {/* Recent Bookings */}
+      <div className="bg-white rounded-xl shadow-sm overflow-hidden">
+        <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-telivity-navy">Recent Bookings</h2>
+          <button
+            onClick={() => navigate('/bookings')}
+            className="text-xs font-semibold text-telivity-teal hover:underline"
+          >
+            Manage All Bookings →
+          </button>
         </div>
-      )}
-
-      <div className="bg-white rounded-xl shadow-sm p-5">
-        <h2 className="text-sm font-semibold text-telivity-navy mb-4">{t('dashboard.recentActivityLive')}</h2>
-        {activities.length > 0 ? (
-          <div className="space-y-2">
-            {activities.map((a, i) => (
-              <div key={`${a.timestamp}-${i}`} className="flex items-center gap-3 py-2 border-b border-gray-50 last:border-0">
-                <div className="w-2 h-2 rounded-full bg-telivity-teal flex-shrink-0" />
-                <span className="text-sm font-medium text-telivity-navy">{a.event}</span>
-                <span className="text-xs text-telivity-mid-grey ml-auto">
-                  {format(new Date(a.timestamp), 'pp', { locale: dateLocale })}
-                </span>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="text-sm text-telivity-mid-grey">{t('dashboard.waitingForEvents')}</p>
-        )}
+        <div className="overflow-x-auto">
+          <table className="w-full">
+            <thead>
+              <tr className="bg-telivity-teal/5 border-b border-gray-100 text-left text-xs font-semibold text-telivity-slate uppercase">
+                <th className="px-4 py-3">Booking #</th>
+                <th className="px-4 py-3">Guest</th>
+                <th className="px-4 py-3">Room</th>
+                <th className="px-4 py-3">Stay Dates</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3 text-right">Total</th>
+                <th className="px-4 py-3 text-right">Due</th>
+                <th className="px-4 py-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {recentBookings.map((b, i) => (
+                <tr
+                  key={b.bookingId}
+                  onClick={() => navigate(`/bookings?bookingId=${b.bookingId}`)}
+                  className={`border-b border-gray-50 cursor-pointer hover:bg-telivity-light-grey/50 ${
+                    i % 2 === 1 ? 'bg-gray-50/50' : ''
+                  }`}
+                >
+                  <td className="px-4 py-3 text-sm font-mono font-semibold text-telivity-navy">
+                    {b.bookingNumber}
+                  </td>
+                  <td className="px-4 py-3 text-sm text-telivity-navy font-medium">
+                    {b.guestName}
+                  </td>
+                  <td className="px-4 py-3 text-sm text-telivity-slate">Room {b.roomNumber}</td>
+                  <td className="px-4 py-3 text-xs text-telivity-slate">
+                    {b.checkInDate.slice(0, 10)} → {b.checkOutDate.slice(0, 10)}
+                  </td>
+                  <td className="px-4 py-3">
+                    <BookingStatusBadge status={b.bookingStatus} />
+                  </td>
+                  <td className="px-4 py-3 text-sm text-right font-medium text-telivity-navy">
+                    {formatMoney(b.totalAmount)}
+                  </td>
+                  <td className="px-4 py-3 text-sm text-right">
+                    {b.remainingAmount > 0 ? (
+                      <span className="text-telivity-orange font-semibold">
+                        {formatMoney(b.remainingAmount)}
+                      </span>
+                    ) : (
+                      <span className="text-telivity-dark-teal font-medium">Paid</span>
+                    )}
+                  </td>
+                  <td
+                    className="px-4 py-3 text-right"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {b.remainingAmount > 0 && (
+                      <button
+                        onClick={() => setPaymentModalBooking(b)}
+                        className="text-xs font-semibold text-telivity-teal hover:underline"
+                      >
+                        Collect
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {recentBookings.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="px-4 py-10 text-center text-sm text-telivity-mid-grey">
+                    No bookings recorded yet. Click “New Booking” to create your first reservation.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
+
+      <CreateBookingModal open={newBookingOpen} onClose={() => setNewBookingOpen(false)} />
+      <GuestFormModal open={newGuestOpen} onClose={() => setNewGuestOpen(false)} />
+      <RecordPaymentModal
+        open={genericPaymentOpen || !!paymentModalBooking}
+        onClose={() => {
+          setGenericPaymentOpen(false);
+          setPaymentModalBooking(null);
+        }}
+        preselectedBooking={
+          paymentModalBooking
+            ? {
+                bookingId: paymentModalBooking.bookingId,
+                bookingNumber: paymentModalBooking.bookingNumber,
+                guestName: paymentModalBooking.guestName,
+                roomNumber: paymentModalBooking.roomNumber,
+                totalAmount: paymentModalBooking.totalAmount,
+                paidAmount: paymentModalBooking.paidAmount,
+                remainingAmount: paymentModalBooking.remainingAmount,
+                bookingStatus: paymentModalBooking.bookingStatus,
+              }
+            : null
+        }
+      />
     </div>
   );
 }

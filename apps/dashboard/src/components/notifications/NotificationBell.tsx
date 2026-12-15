@@ -1,113 +1,114 @@
-import { useState, useEffect, useCallback } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Bell, X, CheckCheck } from 'lucide-react';
-import { format } from 'date-fns';
-import { api } from '../../lib/api';
-import { useProperty } from '../../context/PropertyContext';
-import { getSocket } from '../../lib/socket';
+import { useState, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { Bell, X, AlertTriangle, Sparkles, CalendarClock, CreditCard } from 'lucide-react';
+import { dashboardApi, roomsApi } from '../../services/hmsApi';
+import { useHotel } from '../../context/HotelContext';
+import { HousekeepingStatus, normalizeHousekeepingStatus } from '../../lib/enums';
 
-interface StaffNotification {
-  id: string;
-  type: string;
-  title: string;
-  message: string;
-  severity: 'info' | 'warning' | 'critical';
-  createdAt: string;
-  isRead: boolean;
-}
-
-interface NotificationBellProps {
-  className?: string;
-}
-
-export default function NotificationBell({ className }: NotificationBellProps) {
-  const { propertyId, isPortfolioMode } = useProperty();
+export default function NotificationBell({ className }: { className?: string }) {
+  const { hotel, formatMoney } = useHotel();
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
-  const queryClient = useQueryClient();
 
-  const { data: notifications = [] } = useQuery({
-    queryKey: ['staff-notifications', propertyId],
-    queryFn: () =>
-      api
-        .get('/v1/staff-notifications', { params: { propertyId }, skipErrorToast: true })
-        .then((r) => (r.data?.data ?? r.data ?? []) as StaffNotification[]),
-    enabled: !!propertyId && !isPortfolioMode,
+  const { data: overview } = useQuery({
+    queryKey: ['dashboard', 'overview'],
+    queryFn: () => dashboardApi.getOverview(),
+    enabled: !!hotel && hotel.isActive,
     refetchInterval: 60_000,
   });
 
-  const { data: unreadData } = useQuery({
-    queryKey: ['staff-notifications-unread', propertyId],
-    queryFn: () =>
-      api
-        .get('/v1/staff-notifications/unread-count', { params: { propertyId }, skipErrorToast: true })
-        .then((r) => r.data?.count ?? r.data ?? 0),
-    enabled: !!propertyId && !isPortfolioMode,
+  const { data: rooms = [] } = useQuery({
+    queryKey: ['rooms', 'alerts'],
+    queryFn: () => roomsApi.getAll(),
+    enabled: !!hotel && hotel.isActive,
+    refetchInterval: 60_000,
   });
 
-  const unreadCount = typeof unreadData === 'number' ? unreadData : 0;
+  const alerts = useMemo(() => {
+    const list: {
+      id: string;
+      title: string;
+      message: string;
+      severity: 'warning' | 'info';
+      icon: typeof Bell;
+      href: string;
+    }[] = [];
 
-  const markRead = useMutation({
-    mutationFn: (id: string) =>
-      api.patch(`/v1/staff-notifications/${id}/read`, null, { params: { propertyId } }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['staff-notifications', propertyId] });
-      queryClient.invalidateQueries({ queryKey: ['staff-notifications-unread', propertyId] });
-    },
-  });
-
-  const markAllRead = useMutation({
-    mutationFn: () =>
-      api.patch('/v1/staff-notifications/read-all', null, { params: { propertyId } }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['staff-notifications', propertyId] });
-      queryClient.invalidateQueries({ queryKey: ['staff-notifications-unread', propertyId] });
-    },
-  });
-
-  const handleSocketNotification = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: ['staff-notifications', propertyId] });
-    queryClient.invalidateQueries({ queryKey: ['staff-notifications-unread', propertyId] });
-  }, [queryClient, propertyId]);
-
-  useEffect(() => {
-    if (!propertyId || isPortfolioMode) return;
-    const socket = getSocket();
-    socket.on('staffNotification', handleSocketNotification);
-    return () => {
-      socket.off('staffNotification', handleSocketNotification);
-    };
-  }, [propertyId, isPortfolioMode, handleSocketNotification]);
-
-  if (!propertyId || isPortfolioMode) {
-    return (
-      <button
-        className={`relative p-2 rounded-lg opacity-40 cursor-not-allowed ${className ?? ''}`}
-        aria-label="Notifications (select a property)"
-        disabled
-      >
-        <Bell size={18} className="text-telivity-slate" />
-      </button>
+    const dirtyRooms = rooms.filter(
+      (r) => normalizeHousekeepingStatus(r.housekeepingStatus) === HousekeepingStatus.Dirty,
     );
-  }
+    if (dirtyRooms.length > 0) {
+      list.push({
+        id: 'dirty-rooms',
+        title: `${dirtyRooms.length} Dirty Room${dirtyRooms.length > 1 ? 's' : ''} Need Turnover`,
+        message: `Rooms ${dirtyRooms.slice(0, 4).map((r) => r.roomNumber).join(', ')}${dirtyRooms.length > 4 ? '…' : ''}`,
+        severity: 'warning',
+        icon: Sparkles,
+        href: '/housekeeping',
+      });
+    }
 
-  const severityColor = (s: string) => {
-    if (s === 'critical') return 'border-l-red-500';
-    if (s === 'warning') return 'border-l-telivity-orange';
-    return 'border-l-telivity-teal';
-  };
+    if (overview && overview.pendingBookings > 0) {
+      list.push({
+        id: 'pending-bookings',
+        title: `${overview.pendingBookings} Pending Booking${overview.pendingBookings > 1 ? 's' : ''}`,
+        message: 'Awaiting front desk confirmation.',
+        severity: 'info',
+        icon: CalendarClock,
+        href: '/front-desk',
+      });
+    }
+
+    if (overview && overview.pendingCleaningTasks > 0) {
+      list.push({
+        id: 'pending-cleaning',
+        title: `${overview.pendingCleaningTasks} Unassigned Cleaning Task${overview.pendingCleaningTasks > 1 ? 's' : ''}`,
+        message: 'Ready to assign or start in Housekeeping.',
+        severity: 'info',
+        icon: Sparkles,
+        href: '/housekeeping',
+      });
+    }
+
+    if (overview && overview.outstandingAmount > 0) {
+      list.push({
+        id: 'outstanding-balance',
+        title: 'Outstanding Folio Balances',
+        message: `${formatMoney(overview.outstandingAmount)} pending collection across active bookings.`,
+        severity: 'warning',
+        icon: CreditCard,
+        href: '/payments',
+      });
+    }
+
+    if (overview && (overview.maintenanceRooms > 0 || overview.outOfServiceRooms > 0)) {
+      const count = overview.maintenanceRooms + overview.outOfServiceRooms;
+      list.push({
+        id: 'oos-rooms',
+        title: `${count} Room${count > 1 ? 's' : ''} Offline`,
+        message: `${overview.maintenanceRooms} Maintenance · ${overview.outOfServiceRooms} Out of Service`,
+        severity: 'warning',
+        icon: AlertTriangle,
+        href: '/rooms',
+      });
+    }
+
+    return list;
+  }, [overview, rooms, formatMoney]);
 
   return (
     <div className="relative">
       <button
-        onClick={() => setOpen(!open)}
+        onClick={() => setOpen((o) => !o)}
         className={`relative p-2 rounded-lg hover:bg-telivity-light-grey transition-colors ${className ?? ''}`}
-        aria-label="Notifications"
+        aria-label="Operational Alerts"
         aria-expanded={open}
       >
         <Bell size={18} className="text-telivity-slate" />
-        {unreadCount > 0 && (
+        {alerts.length > 0 && (
           <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-telivity-orange text-white text-[10px] font-bold flex items-center justify-center">
-            {unreadCount > 9 ? '9+' : unreadCount}
+            {alerts.length}
           </span>
         )}
       </button>
@@ -117,42 +118,45 @@ export default function NotificationBell({ className }: NotificationBellProps) {
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} aria-hidden="true" />
           <div className="absolute right-0 top-full mt-2 w-80 sm:w-96 bg-white rounded-xl shadow-lg border border-gray-200 z-50 overflow-hidden">
             <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
-              <h3 className="text-sm font-semibold text-telivity-navy">Notifications</h3>
-              <div className="flex items-center gap-1">
-                {unreadCount > 0 && (
-                  <button
-                    onClick={() => markAllRead.mutate()}
-                    className="p-1.5 rounded hover:bg-telivity-light-grey text-telivity-teal"
-                    title="Mark all read"
-                  >
-                    <CheckCheck size={14} />
-                  </button>
-                )}
-                <button onClick={() => setOpen(false)} className="p-1.5 rounded hover:bg-telivity-light-grey">
-                  <X size={14} className="text-telivity-mid-grey" />
-                </button>
-              </div>
+              <h3 className="text-sm font-semibold text-telivity-navy">Operational Alerts</h3>
+              <button
+                onClick={() => setOpen(false)}
+                className="p-1 rounded hover:bg-telivity-light-grey"
+                aria-label="Close alerts"
+              >
+                <X size={14} className="text-telivity-mid-grey" />
+              </button>
             </div>
             <div className="max-h-96 overflow-y-auto">
-              {notifications.length === 0 ? (
-                <p className="px-4 py-8 text-sm text-telivity-mid-grey text-center">No notifications</p>
+              {alerts.length === 0 ? (
+                <p className="px-4 py-8 text-sm text-telivity-mid-grey text-center">
+                  All systems clear — no pending operational alerts.
+                </p>
               ) : (
                 <ul>
-                  {notifications.map((n) => (
-                    <li key={n.id}>
+                  {alerts.map((a) => (
+                    <li key={a.id}>
                       <button
-                        className={`w-full text-left px-4 py-3 border-b border-gray-50 hover:bg-telivity-light-grey border-l-4 ${severityColor(n.severity)} ${
-                          !n.isRead ? 'bg-telivity-teal/5' : ''
-                        }`}
                         onClick={() => {
-                          if (!n.isRead) markRead.mutate(n.id);
+                          navigate(a.href);
+                          setOpen(false);
                         }}
+                        className={`w-full text-left px-4 py-3 border-b border-gray-50 hover:bg-telivity-light-grey border-l-4 flex items-start gap-3 transition-colors ${
+                          a.severity === 'warning'
+                            ? 'border-l-telivity-orange bg-telivity-orange/[0.03]'
+                            : 'border-l-telivity-teal bg-telivity-teal/[0.03]'
+                        }`}
                       >
-                        <p className="text-sm font-medium text-telivity-navy">{n.title}</p>
-                        <p className="text-xs text-telivity-mid-grey mt-0.5 line-clamp-2">{n.message}</p>
-                        <p className="text-[10px] text-telivity-mid-grey mt-1">
-                          {format(new Date(n.createdAt), 'MMM d, HH:mm')}
-                        </p>
+                        <a.icon
+                          size={16}
+                          className={`mt-0.5 flex-shrink-0 ${
+                            a.severity === 'warning' ? 'text-telivity-orange' : 'text-telivity-teal'
+                          }`}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-telivity-navy">{a.title}</p>
+                          <p className="text-xs text-telivity-slate mt-0.5">{a.message}</p>
+                        </div>
                       </button>
                     </li>
                   ))}

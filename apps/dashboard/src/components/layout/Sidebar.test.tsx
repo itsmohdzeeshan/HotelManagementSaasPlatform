@@ -4,101 +4,71 @@ import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '../../test/helpers';
 import Sidebar from './Sidebar';
 
-const auth = vi.hoisted(() => ({
-  permissions: new Set<string>(['reservations.read']),
-  propertyId: null as string | null,
+const hotelState = vi.hoisted(() => ({
+  hotel: {
+    hotelId: 1,
+    tenantId: 1,
+    name: 'Grand Horizon',
+    address: '42 Marine Drive',
+    city: 'Mumbai',
+    state: 'MH',
+    country: 'India',
+    phone: '+91 9876543210',
+    email: 'desk@grandhorizon.com',
+    checkInTime: '14:00:00',
+    checkOutTime: '11:00:00',
+    isActive: true,
+    createdAt: '2026-12-01T00:00:00Z',
+  } as any,
 }));
 
-vi.mock('../../context/PropertyContext', () => ({
-  useProperty: () => ({ propertyId: auth.propertyId, isPortfolioMode: auth.propertyId === 'portfolio', properties: [] }),
-}));
-
-vi.mock('../../context/AuthContext', () => ({
-  useAuth: () => ({
-    hasRole: () => true,
-    hasPermission: (permission: string) => auth.permissions.has(permission),
+vi.mock('../../context/HotelContext', () => ({
+  useHotel: () => ({
+    hotel: hotelState.hotel,
+    formatMoney: (v: number) => `₹${v}`,
   }),
 }));
 
 describe('Sidebar', () => {
   beforeEach(() => {
-    auth.propertyId = null;
-    auth.permissions = new Set([
-      'dashboard.view',
-      'frontdesk.access',
-      'reservations.read',
-      'guests.read',
-      'rooms.read',
-      'housekeeping.read',
-      'folios.read',
-      'groups.read',
-      'commercial.read',
-      'cashier.access',
-      'houseaccounts.read',
-      'accounting.view',
-      'tax.manage',
-      'rateplans.read',
-      'revenue.manage',
-      'nightaudit.run',
-      'reports.view',
-      'channels.manage',
-      'settings.manage',
-      'communications.manage',
-      'reviews.manage',
-      'admin.users.manage',
-    ]);
+    hotelState.hotel = {
+      hotelId: 1,
+      tenantId: 1,
+      name: 'Grand Horizon',
+      city: 'Mumbai',
+      country: 'India',
+    };
   });
 
-  it('preserves property scope in ordinary links and existing tab queries', () => {
-    auth.propertyId = 'property-a';
+  it('renders all 11 HMS navigation routes backed by the .NET controllers', () => {
     renderWithProviders(<Sidebar mobileOpen={false} onClose={() => {}} />);
-    expect(screen.getByRole('link', { name: 'Reservations' })).toHaveAttribute('href', '/reservations?propertyId=property-a');
-    expect(screen.getByRole('link', { name: 'Users & Roles' })).toHaveAttribute('href', '/settings?tab=users&propertyId=property-a');
+    expect(screen.getByRole('link', { name: 'Dashboard' })).toHaveAttribute('href', '/');
+    expect(screen.getByRole('link', { name: 'Front Desk' })).toHaveAttribute('href', '/front-desk');
+    expect(screen.getByRole('link', { name: 'Bookings' })).toHaveAttribute('href', '/bookings');
+    expect(screen.getByRole('link', { name: 'Guests' })).toHaveAttribute('href', '/guests');
+    expect(screen.getByRole('link', { name: 'Rooms' })).toHaveAttribute('href', '/rooms');
+    expect(screen.getByRole('link', { name: 'Room Types' })).toHaveAttribute('href', '/room-types');
+    expect(screen.getByRole('link', { name: 'Housekeeping' })).toHaveAttribute('href', '/housekeeping');
+    expect(screen.getByRole('link', { name: 'Payments & Billing' })).toHaveAttribute('href', '/payments');
+    expect(screen.getByRole('link', { name: 'Reports' })).toHaveAttribute('href', '/reports');
+    expect(screen.getByRole('link', { name: 'Staff & Team' })).toHaveAttribute('href', '/staff');
+    expect(screen.getByRole('link', { name: 'Hotel Settings' })).toHaveAttribute('href', '/settings');
   });
 
-  it('keeps an explicit portfolio choice in navigation links', () => {
-    auth.propertyId = 'portfolio';
+  it('displays active hotel name and city/country tagline', () => {
     renderWithProviders(<Sidebar mobileOpen={false} onClose={() => {}} />);
-    expect(screen.getByRole('link', { name: 'Reports' })).toHaveAttribute('href', '/reports?propertyId=portfolio');
+    expect(screen.getByText('Grand Horizon')).toBeInTheDocument();
+    expect(screen.getByText('Mumbai, India')).toBeInTheDocument();
   });
 
-  it('renders all navigation items', () => {
-    renderWithProviders(<Sidebar mobileOpen={false} onClose={() => {}} />);
-    expect(screen.getByText('Dashboard')).toBeInTheDocument();
-    expect(screen.getByText('Front Desk')).toBeInTheDocument();
-    expect(screen.getByText('Reservations')).toBeInTheDocument();
-    expect(screen.getByText('Booking Requests')).toBeInTheDocument();
-    expect(screen.getByText('Guests')).toBeInTheDocument();
-    expect(screen.getByText('Rooms')).toBeInTheDocument();
-    expect(screen.getByText('Housekeeping')).toBeInTheDocument();
-    expect(screen.getByText('Folios & Billing')).toBeInTheDocument();
-    expect(screen.getByText('Rate Plans')).toBeInTheDocument();
-    expect(screen.getByText('Night Audit')).toBeInTheDocument();
-    expect(screen.getByText('Reports')).toBeInTheDocument();
-    expect(screen.getByText('Channels')).toBeInTheDocument();
-    expect(screen.getByText('Settings')).toBeInTheDocument();
-  });
-
-  it('shows booking requests only with reservations.read', () => {
-    auth.permissions.delete('reservations.read');
-    renderWithProviders(<Sidebar mobileOpen={false} onClose={() => {}} />);
-    expect(screen.queryByText('Booking Requests')).not.toBeInTheDocument();
-
-    auth.permissions.add('reservations.read');
-    renderWithProviders(<Sidebar mobileOpen={false} onClose={() => {}} />);
-    expect(screen.getByRole('link', { name: 'Booking Requests' })).toHaveAttribute(
-      'href',
-      '/booking-requests',
-    );
-  });
-
-  it('shows HAIP branding', () => {
+  it('falls back to HAIP branding when hotel is not yet loaded', () => {
+    hotelState.hotel = null;
     renderWithProviders(<Sidebar mobileOpen={false} onClose={() => {}} />);
     expect(screen.getByText('HAIP')).toBeInTheDocument();
     expect(screen.getByText('Hotel AI Platform')).toBeInTheDocument();
   });
 
-  it('has hidden sidebar by default on mobile (translate-x-full)', () => {
+  it('has hidden sidebar by default on mobile (-translate-x-full)', () => {
     renderWithProviders(<Sidebar mobileOpen={false} onClose={() => {}} />);
     const aside = screen.getByRole('navigation', { name: /main/i }).closest('aside');
     expect(aside?.className).toContain('-translate-x-full');
@@ -110,33 +80,13 @@ describe('Sidebar', () => {
     expect(aside?.className).toContain('translate-x-0');
   });
 
-  it('calls onClose when close button is clicked', async () => {
+  it('calls onClose when close button or a nav link is clicked', async () => {
     const onClose = vi.fn();
     renderWithProviders(<Sidebar mobileOpen={true} onClose={onClose} />);
     await userEvent.click(screen.getByLabelText('Close menu'));
-    expect(onClose).toHaveBeenCalledOnce();
-  });
+    expect(onClose).toHaveBeenCalledTimes(1);
 
-  it('calls onClose when a nav link is clicked', async () => {
-    const onClose = vi.fn();
-    renderWithProviders(<Sidebar mobileOpen={true} onClose={onClose} />);
     await userEvent.click(screen.getByText('Rooms'));
-    expect(onClose).toHaveBeenCalled();
-  });
-
-  it('renders overlay when mobileOpen', () => {
-    const { container } = renderWithProviders(
-      <Sidebar mobileOpen={true} onClose={() => {}} />,
-    );
-    const overlay = container.querySelector('.fixed.inset-0.bg-black\\/40');
-    expect(overlay).toBeInTheDocument();
-  });
-
-  it('does not render overlay when closed', () => {
-    const { container } = renderWithProviders(
-      <Sidebar mobileOpen={false} onClose={() => {}} />,
-    );
-    const overlay = container.querySelector('.fixed.inset-0.bg-black\\/40');
-    expect(overlay).not.toBeInTheDocument();
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 });

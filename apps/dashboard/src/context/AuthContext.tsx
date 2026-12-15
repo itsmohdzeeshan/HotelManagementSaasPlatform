@@ -1,67 +1,51 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
-  useState,
-  useCallback,
   useMemo,
+  useState,
   type ReactNode,
 } from 'react';
-import { keycloak, AUTH_ENABLED, authInitOptions, tokenRoles } from '../lib/keycloak';
-import { api } from '../lib/api';
-import { reconnectSocket } from '../lib/socket';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  api,
+  clearStoredToken,
+  decodeJwtUser,
+  extractApiErrorMessage,
+  getStoredToken,
+  setStoredToken,
+} from '../lib/api';
+import { authApi } from '../services/hmsApi';
 import { useToast } from '../components/ui/Toast';
-import { useTranslation } from 'react-i18next';
-
-interface ApiErrorResponse {
-  config?: {
-    url?: string;
-    method?: string;
-    skipErrorToast?: boolean;
-    isSilentPoll?: boolean;
-  };
-  response?: {
-    status?: number;
-    statusText?: string;
-    data?: {
-      message?: string | string[];
-      label?: string;
-      code?: string;
-    };
-  };
-  message?: string;
-  label?: string;
-}
-
-export interface AuthUser {
-  sub: string;
-  email: string;
-  name: string;
-  roles: string[];
-}
+import type { DecodedUser, LoginDto, RegisterDto } from '../types/hms';
 
 interface AuthContextType {
-  user: AuthUser | null;
-  roles: string[];
-  permissions: string[];
+  user: DecodedUser | null;
   isAuthenticated: boolean;
   isLoading: boolean;
-  authEnabled: boolean;
+  login: (dto: LoginDto) => Promise<void>;
+  registerAndLogin: (dto: RegisterDto) => Promise<void>;
   logout: () => void;
+  // Compatibility helpers for legacy components
+  roles: string[];
+  permissions: string[];
+  authEnabled: boolean;
   hasRole: (...roles: string[]) => boolean;
   hasPermission: (...permissions: string[]) => boolean;
-  /** Set the current user's effective permissions (fetched once a property is active). */
   setPermissions: (permissions: string[]) => void;
 }
 
 const AuthContext = createContext<AuthContextType>({
   user: null,
-  roles: [],
-  permissions: [],
   isAuthenticated: false,
   isLoading: true,
-  authEnabled: false,
+  login: async () => {},
+  registerAndLogin: async () => {},
   logout: () => {},
+  roles: [],
+  permissions: [],
+  authEnabled: true,
   hasRole: () => true,
   hasPermission: () => true,
   setPermissions: () => {},
@@ -71,111 +55,68 @@ export function useAuth() {
   return useContext(AuthContext);
 }
 
-/**
- * AuthProvider — wraps the app with OIDC authentication (Keycloak or any OIDC
- * provider, settings from GET /api/v1/auth/config — see lib/keycloak.ts).
- *
- * When auth is enabled:
- * - Initializes Keycloak and redirects to login if not authenticated
- * - Attaches Bearer token to all API requests via axios interceptor
- * - Auto-refreshes token before expiry (every 4 minutes)
- * - Provides user info, roles, and logout function
- *
- * When auth is disabled (default):
- * - Renders children immediately without auth
- * - All role checks return true (unrestricted)
- */
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<AuthUser | null>(null);
+  const [user, setUser] = useState<DecodedUser | null>(() => {
+    const token = getStoredToken();
+    if (!token) return null;
+    const decoded = decodeJwtUser(token);
+    if (!decoded) {
+      clearStoredToken();
+      return null;
+    }
+    api.defaults.headers.common.Authorization = `Bearer ${token}`;
+    return decoded;
+  });
+  const [isLoading, setIsLoading] = useState(false);
   const [permissions, setPermissions] = useState<string[]>([]);
-  const [isLoading, setIsLoading] = useState(AUTH_ENABLED);
+  const queryClient = useQueryClient();
   const { toast } = useToast();
-  const { t } = useTranslation();
 
+  const logout = useCallback(() => {
+    clearStoredToken();
+    setUser(null);
+    queryClient.clear();
+  }, [queryClient]);
+
+  // Periodically verify JWT expiration
   useEffect(() => {
-    if (!AUTH_ENABLED) return;
+    if (!user?.exp) return;
+    const msUntilExpiry = user.exp * 1000 - Date.now();
+    if (msUntilExpiry <= 0) {
+      logout();
+      toast('info', 'Your session has expired. Please sign in again.');
+      return;
+    }
+    const timer = setTimeout(() => {
+      logout();
+      toast('info', 'Your session has expired. Please sign in again.');
+    }, msUntilExpiry);
+    return () => clearTimeout(timer);
+  }, [user?.exp, logout, toast]);
 
-    let refreshInterval: NodeJS.Timeout | undefined;
-
-    keycloak
-      .init({
-        onLoad: 'login-required',
-        pkceMethod: 'S256',
-        checkLoginIframe: false,
-        ...authInitOptions,
-      })
-      .then((authenticated) => {
-        if (authenticated && keycloak.tokenParsed) {
-          const parsed = keycloak.tokenParsed as any;
-          // Some providers keep profile claims in the ID token only (Zitadel).
-          const id = (keycloak.idTokenParsed ?? {}) as any;
-          setUser({
-            sub: parsed.sub ?? '',
-            email: parsed.email ?? id.email ?? '',
-            name: parsed.name ?? parsed.preferred_username ?? id.name ?? id.preferred_username ?? '',
-            roles: tokenRoles(parsed),
-          });
-
-          // Set token on axios
-          api.defaults.headers.common['Authorization'] = `Bearer ${keycloak.token}`;
-
-          // Auto-refresh every 4 minutes (token expires in 5)
-          refreshInterval = setInterval(() => {
-            keycloak.updateToken(60).then((refreshed) => {
-              if (refreshed) {
-                api.defaults.headers.common['Authorization'] = `Bearer ${keycloak.token}`;
-                reconnectSocket();
-              }
-            }).catch((err) => {
-              console.error('Token refresh failed:', err);
-              keycloak.login();
-            });
-          }, 4 * 60 * 1000);
-        }
-        setIsLoading(false);
-      })
-      .catch((err) => {
-        console.error('Keycloak initialization failed:', err);
-        setIsLoading(false);
-      });
-
-    return () => {
-      if (refreshInterval) clearInterval(refreshInterval);
-    };
-  }, []);
-
-  // Intercept response errors globally: handle 401 login redirects and toast API errors
+  // Global Axios error & 401 handler
   useEffect(() => {
     const interceptor = api.interceptors.response.use(
       (response) => response,
       (error) => {
-        if (error.response?.status === 401 && AUTH_ENABLED) {
-          keycloak.login();
+        const url: string = error?.config?.url ?? '';
+        const isAuthCall =
+          url.includes('/Auth/login') || url.includes('/Auth/register') || url.includes('/auth/');
+        const status: number | undefined = error?.response?.status;
+
+        if (status === 401 && !isAuthCall) {
+          clearStoredToken();
+          setUser(null);
+          queryClient.clear();
+          toast('error', 'Session expired or unauthorized. Please sign in.');
           return Promise.reject(error);
         }
 
-        const apiError = error as ApiErrorResponse;
-        const config = apiError.config;
-        if (config?.skipErrorToast || config?.isSilentPoll) {
+        if (error?.config?.skipErrorToast || error?.config?.isSilentPoll) {
           return Promise.reject(error);
         }
 
-        const url = config?.url || '';
-        if (url.includes('/staff-notifications')) {
-          return Promise.reject(error);
-        }
-
-        const data = apiError.response?.data;
-        const m = data?.message ?? apiError.message;
-        const rawMessage = Array.isArray(m)
-          ? m.join(', ')
-          : (m ?? apiError.response?.statusText ?? 'Request failed');
-
-        console.error('[API Error]', config?.method?.toUpperCase() || 'GET', url, rawMessage);
-
-        const displayMessage = String(t(`errors.${rawMessage}`, { defaultValue: rawMessage }));
-
-        toast('error', displayMessage);
+        toast('error', extractApiErrorMessage(error));
         return Promise.reject(error);
       },
     );
@@ -183,60 +124,68 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       api.interceptors.response.eject(interceptor);
     };
-  }, [toast, t]);
+  }, [queryClient, toast]);
 
-  const logout = useCallback(() => {
-    if (AUTH_ENABLED) {
-      keycloak.logout({ redirectUri: window.location.origin });
-    }
-  }, []);
-
-  const roles = user?.roles ?? [];
-
-  const hasRole = useCallback(
-    (...requiredRoles: string[]) => {
-      if (!AUTH_ENABLED) return true;
-      if (!user) return false;
-      return requiredRoles.some((role) => roles.includes(role));
+  const login = useCallback(
+    async (dto: LoginDto) => {
+      setIsLoading(true);
+      try {
+        const res = await authApi.login(dto);
+        setStoredToken(res.token);
+        const decoded = decodeJwtUser(res.token) ?? {
+          userId: res.userId,
+          name: dto.email,
+          email: dto.email,
+          tenantId: res.tenantId,
+        };
+        setUser(decoded);
+        queryClient.clear();
+      } finally {
+        setIsLoading(false);
+      }
     },
-    [user, roles],
+    [queryClient],
   );
 
-  // Permission-based gating. When auth is disabled (demo), everything is granted.
-  const hasPermission = useCallback(
-    (...required: string[]) => {
-      if (!AUTH_ENABLED) return true;
-      return required.every((p) => permissions.includes(p));
+  const registerAndLogin = useCallback(
+    async (dto: RegisterDto) => {
+      setIsLoading(true);
+      try {
+        await authApi.register(dto);
+        const res = await authApi.login({ email: dto.email, password: dto.password });
+        setStoredToken(res.token);
+        const decoded = decodeJwtUser(res.token) ?? {
+          userId: res.userId,
+          name: dto.fullName,
+          email: dto.email,
+          tenantId: res.tenantId,
+        };
+        setUser(decoded);
+        queryClient.clear();
+      } finally {
+        setIsLoading(false);
+      }
     },
-    [permissions],
+    [queryClient],
   );
 
   const value = useMemo<AuthContextType>(
     () => ({
       user,
-      roles,
-      permissions,
-      isAuthenticated: AUTH_ENABLED ? !!user : true,
+      isAuthenticated: !!user,
       isLoading,
-      authEnabled: AUTH_ENABLED,
+      login,
+      registerAndLogin,
       logout,
-      hasRole,
-      hasPermission,
+      roles: [],
+      permissions,
+      authEnabled: true,
+      hasRole: () => true,
+      hasPermission: () => true,
       setPermissions,
     }),
-    [user, roles, permissions, isLoading, logout, hasRole, hasPermission],
+    [user, isLoading, login, registerAndLogin, logout, permissions],
   );
-
-  if (isLoading) {
-    return (
-      <div className="flex h-screen items-center justify-center bg-gray-50">
-        <div className="text-center">
-          <div className="h-8 w-8 animate-spin rounded-full border-4 border-slate-200 border-t-slate-900 mx-auto" />
-          <p className="mt-4 text-sm text-gray-500">Authenticating...</p>
-        </div>
-      </div>
-    );
-  }
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

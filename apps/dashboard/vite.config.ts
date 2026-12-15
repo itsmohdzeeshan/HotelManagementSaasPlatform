@@ -14,12 +14,17 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': {
-        target: 'http://localhost:3000',
+        target: process.env.VITE_BACKEND_TARGET ?? 'http://localhost:5272',
         changeOrigin: true,
       },
-      '/socket.io': {
-        target: 'http://localhost:3000',
-        ws: true,
+    },
+  },
+  preview: {
+    port: 5173,
+    proxy: {
+      '/api': {
+        target: process.env.VITE_BACKEND_TARGET ?? 'http://localhost:5272',
+        changeOrigin: true,
       },
     },
   },
